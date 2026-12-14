@@ -1,0 +1,1290 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>TestGuard — Anti-Cheat Test Platformasi</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <style>
+    body {
+      font-family: 'Inter', sans-serif;
+      -webkit-tap-highlight-color: transparent;
+    }
+    .no-select {
+      -webkit-user-select: none;
+      -moz-user-select: none;
+      -ms-user-select: none;
+      user-select: none;
+      -webkit-touch-callout: none;
+    }
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: rgba(148, 163, 184, 0.35);
+      border-radius: 9999px;
+    }
+  </style>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen antialiased selection:bg-indigo-500 selection:text-white">
+
+  <!-- Toast xabarnomalar -->
+  <div id="toast-container" class="fixed top-4 left-1/2 -translate-x-1/2 z-[100] flex flex-col gap-2 w-[92%] max-w-md pointer-events-none"></div>
+
+  <!-- Umumiy Modal Oyna -->
+  <div id="modal-backdrop" class="fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-[80] hidden items-center justify-center p-4">
+    <div id="modal-content" class="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-lg max-h-[90vh] overflow-y-auto shadow-2xl"></div>
+  </div>
+
+  <!-- Cheating Blocker Qizil Ogohlantirish Oynasi -->
+  <div id="cheat-overlay" class="fixed inset-0 bg-red-950/95 backdrop-blur-md z-[95] hidden flex-col items-center justify-center p-6 text-center">
+    <div class="w-20 h-20 rounded-full bg-red-500/20 border-2 border-red-500 flex items-center justify-center mb-5 animate-pulse">
+      <svg class="w-10 h-10 text-red-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+      </svg>
+    </div>
+    <h2 class="text-2xl font-extrabold text-white mb-2">DIQQAT! Ekrandan chiqish aniqlandi!</h2>
+    <p class="text-red-200 text-sm max-w-sm mb-6">
+      Test paytida boshqa ilovaga, oynaga yoki chatga o‘tish qat’iyan taqiqlangan. Bu holat o‘qituvchi paneliga yozib qo‘yildi.
+    </p>
+    <div id="cheat-counter-badge" class="px-4 py-2 rounded-xl bg-red-500/20 border border-red-500/40 text-red-300 font-bold text-base mb-6">
+      1 / 2 ogohlantirish
+    </div>
+    <button id="cheat-dismiss-btn" class="w-full max-w-xs py-3.5 px-6 rounded-xl bg-white text-red-900 font-bold shadow-lg active:scale-95 transition">
+      Testga qaytish
+    </button>
+  </div>
+
+  <!-- Asosiy Ilova Konteyneri -->
+  <div id="app" class="min-h-screen flex flex-col"></div>
+
+  <!-- Firebase v10 Modular SDK & Platforma Mantig'i -->
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+    import {
+      getFirestore, collection, doc, setDoc, updateDoc, deleteDoc, onSnapshot
+    } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+
+    // ==========================================
+    // 1. FIREBASE KONFIGURATSIYASI
+    // ==========================================
+    const firebaseConfig = {
+      apiKey: "AIzaSyDMJQN7eafmnRjvPg_Bbya_Jn0PuFvkp-o",
+      authDomain: "testguard-e9412.firebaseapp.com",
+      projectId: "testguard-e9412",
+      storageBucket: "testguard-e9412.firebasestorage.app",
+      messagingSenderId: "63247902294",
+      appId: "1:63247902294:web:6b9262ffb2b784c6423df7"
+    };
+
+    const app = initializeApp(firebaseConfig);
+    const db = getFirestore(app);
+
+    // ==========================================
+    // 2. ILOVA HOLATI (STATE)
+    // ==========================================
+    const state = {
+      dbStatus: 'connecting', // 'connecting' | 'connected' | 'error'
+      dbErrorMsg: '',
+      role: null, // 'teacher' | 'student' | null
+      loginTab: 'student',
+      teacherTab: 'tests', // 'tests' | 'students' | 'results'
+      teacherPassword: 'admin123',
+      currentStudent: null,
+
+      // Firestore kolleksiyalari
+      tests: [],
+      students: [],
+      results: [],
+
+      // Qidiruv va filtrlar
+      studentSearch: '',
+      resultSearch: '',
+      resultTestFilter: 'all',
+
+      // Faol test sessiyasi (O'quvchi)
+      activeSession: null,
+      drawerOpen: false
+    };
+
+    // ==========================================
+    // 3. REAL-TIME FIRESTORE OBUNALARI
+    // ==========================================
+    function subscribeFirestore() {
+      const handleDbError = (err) => {
+        console.error('Firestore xatosi:', err);
+        state.dbStatus = 'error';
+        if (err.code === 'permission-denied') {
+          state.dbErrorMsg = 'Firestore ruxsati yopiq! Firebase Console -> Firestore Database -> Rules bo‘limida Test Mode yoqilganini tekshiring.';
+        } else {
+          state.dbErrorMsg = 'Firestore bazasi hali yaratilmagan yoki internet uzilgan. Firebase Console -> Firestore Database -> Create database (Test mode) ni yoqing.';
+        }
+        render();
+      };
+
+      onSnapshot(collection(db, 'tests'), (snap) => {
+        state.dbStatus = 'connected';
+        state.dbErrorMsg = '';
+        state.tests = snap.docs
+          .map(d => ({ id: d.id, ...d.data() }))
+          .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+        render();
+      }, handleDbError);
+
+      onSnapshot(collection(db, 'students'), (snap) => {
+        state.dbStatus = 'connected';
+        state.students = snap.docs
+          .map(d => ({ id: d.id, ...d.data() }))
+          .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+        render();
+      }, handleDbError);
+
+      onSnapshot(collection(db, 'results'), (snap) => {
+        state.dbStatus = 'connected';
+        state.results = snap.docs
+          .map(d => ({ id: d.id, ...d.data() }))
+          .sort((a, b) => (b.submittedAt || 0) - (a.submittedAt || 0));
+        render();
+      }, handleDbError);
+    }
+
+    // ==========================================
+    // 4. YORDAMCHI FUNKSIYALAR
+    // ==========================================
+    function generateId(prefix = 'id') {
+      return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    }
+
+    // Fisher-Yates Aralashtirish (Shuffle)
+    function shuffleArray(array) {
+      const arr = [...array];
+      for (let i = arr.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [arr[i], arr[j]] = [arr[j], arr[i]];
+      }
+      return arr;
+    }
+
+    function escapeHtml(str) {
+      return String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function formatTime(seconds) {
+      const m = Math.floor(Math.max(0, seconds) / 60);
+      const s = Math.max(0, seconds) % 60;
+      return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+    }
+
+    function formatDateTime(ts) {
+      if (!ts) return '-';
+      const d = new Date(ts);
+      return d.toLocaleDateString('uz-UZ', { day: '2-digit', month: '2-digit', year: 'numeric' }) +
+        ' ' + d.toLocaleTimeString('uz-UZ', { hour: '2-digit', minute: '2-digit' });
+    }
+
+    function showToast(message, type = 'success') {
+      const container = document.getElementById('toast-container');
+      const el = document.createElement('div');
+      const colors = {
+        success: 'bg-emerald-600 border-emerald-400/40 text-white',
+        error: 'bg-red-600 border-red-400/40 text-white',
+        info: 'bg-indigo-600 border-indigo-400/40 text-white'
+      };
+      el.className = `pointer-events-auto px-4 py-3 rounded-xl border shadow-xl text-sm font-medium transition-all duration-300 ${colors[type] || colors.info}`;
+      el.textContent = message;
+      container.appendChild(el);
+      setTimeout(() => {
+        el.style.opacity = '0';
+        el.style.transform = 'translateY(-10px)';
+        setTimeout(() => el.remove(), 300);
+      }, 2800);
+    }
+
+    function copyText(text) {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      try {
+        document.execCommand('copy');
+        showToast('Nusxalandi!', 'success');
+      } catch (e) {
+        showToast('Nusxalashda xatolik', 'error');
+      }
+      document.body.removeChild(ta);
+    }
+
+    function openModal(html) {
+      const backdrop = document.getElementById('modal-backdrop');
+      document.getElementById('modal-content').innerHTML = html;
+      backdrop.classList.remove('hidden');
+      backdrop.classList.add('flex');
+    }
+
+    function closeModal() {
+      const backdrop = document.getElementById('modal-backdrop');
+      backdrop.classList.add('hidden');
+      backdrop.classList.remove('flex');
+    }
+
+    document.getElementById('modal-backdrop').addEventListener('click', (e) => {
+      if (e.target.id === 'modal-backdrop') closeModal();
+    });
+
+    // 100+ savollarni tahlil qilish (* yoki + belgisi bilan to'g'ri javob)
+    function parseBulkQuestions(rawText) {
+      const blocks = rawText.trim().split(/\n\s*\n+/);
+      const parsed = [];
+
+      for (const block of blocks) {
+        const lines = block.split('\n').map(l => l.trim()).filter(Boolean);
+        if (lines.length < 3) continue;
+
+        const questionText = lines[0].replace(/^\d+[\.\)]\s*/, '');
+        const options = [];
+        let correctIndex = -1;
+
+        for (let i = 1; i < lines.length; i++) {
+          let line = lines[i];
+          let isCorrect = false;
+          if (line.startsWith('*') || line.startsWith('+')) {
+            isCorrect = true;
+            line = line.slice(1).trim();
+          }
+          line = line.replace(/^[A-Da-d][\.\)]\s*/, '');
+          if (isCorrect) correctIndex = options.length;
+          options.push(line);
+        }
+
+        if (options.length >= 2) {
+          if (correctIndex < 0) correctIndex = 0;
+          parsed.push({
+            id: generateId('q'),
+            text: questionText,
+            options,
+            correctIndex
+          });
+        }
+      }
+      return parsed;
+    }
+
+    // ==========================================
+    // 5. CHEATING BLOCKER TIZIMI
+    // ==========================================
+    function attachAntiCheat() {
+      document.addEventListener('visibilitychange', handleVisibilityChange);
+      window.addEventListener('blur', handleWindowBlur);
+      document.addEventListener('contextmenu', blockEvent);
+      document.addEventListener('copy', blockEvent);
+      document.addEventListener('cut', blockEvent);
+      document.addEventListener('paste', blockEvent);
+      document.addEventListener('keydown', handleKeyDown);
+    }
+
+    function detachAntiCheat() {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('blur', handleWindowBlur);
+      document.removeEventListener('contextmenu', blockEvent);
+      document.removeEventListener('copy', blockEvent);
+      document.removeEventListener('cut', blockEvent);
+      document.removeEventListener('paste', blockEvent);
+      document.removeEventListener('keydown', handleKeyDown);
+    }
+
+    function blockEvent(e) {
+      if (state.activeSession && !state.activeSession.finished) {
+        e.preventDefault();
+        return false;
+      }
+    }
+
+    function handleKeyDown(e) {
+      if (!state.activeSession || state.activeSession.finished) return;
+      if ((e.ctrlKey || e.metaKey) && ['c', 'v', 'x', 'u', 's', 'a', 'p'].includes(e.key.toLowerCase())) {
+        e.preventDefault();
+      }
+      if (e.key === 'F12') e.preventDefault();
+    }
+
+    function handleVisibilityChange() {
+      if (document.hidden) recordCheatViolation('Boshqa ilova/oynaga o‘tildi');
+    }
+
+    function handleWindowBlur() {
+      recordCheatViolation('Ekran fokusini yo‘qotdi');
+    }
+
+    function recordCheatViolation(reason) {
+      const session = state.activeSession;
+      if (!session || session.finished) return;
+
+      const now = Date.now();
+      if (now - session.lastViolationTime < 1500) return; // 1.5s debounce
+      session.lastViolationTime = now;
+
+      const timeStr = new Date(now).toLocaleTimeString('uz-UZ', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+      session.violations.push({ time: timeStr, reason });
+
+      const count = session.violations.length;
+      const maxW = session.test.maxWarnings || 2;
+
+      if (count >= maxW) {
+        submitActiveTest('cheating');
+        showToast('Ko‘chirishga urinish chegarasidan oshdi! Test avtomatik yopildi.', 'error');
+      } else {
+        document.getElementById('cheat-counter-badge').textContent = `${count} / ${maxW} ogohlantirish`;
+        const overlay = document.getElementById('cheat-overlay');
+        overlay.classList.remove('hidden');
+        overlay.classList.add('flex');
+      }
+    }
+
+    document.getElementById('cheat-dismiss-btn').addEventListener('click', () => {
+      const overlay = document.getElementById('cheat-overlay');
+      overlay.classList.add('hidden');
+      overlay.classList.remove('flex');
+    });
+
+    // ==========================================
+    // 6. TEST SESSIYASI (AUTO-SHUFFLE + TAYMER)
+    // ==========================================
+    function startTestSession(test) {
+      if (!test.questions || test.questions.length === 0) {
+        showToast('Bu testda savollar mavjud emas!', 'error');
+        return;
+      }
+
+      // Savollar va har bir savolning javob variantlarini alohida aralashtirish
+      const shuffledQuestions = shuffleArray(test.questions).map(q => {
+        const optionObjects = q.options.map((optText, idx) => ({
+          text: optText,
+          isCorrect: idx === q.correctIndex
+        }));
+        return {
+          id: q.id,
+          text: q.text,
+          options: shuffleArray(optionObjects)
+        };
+      });
+
+      const totalSeconds = (test.timeLimit || 15) * 60;
+
+      state.activeSession = {
+        test,
+        shuffledQuestions,
+        answers: {},
+        currentIndex: 0,
+        startTime: Date.now(),
+        remainingSeconds: totalSeconds,
+        violations: [],
+        lastViolationTime: 0,
+        finished: false,
+        resultData: null,
+        timerInterval: null
+      };
+
+      attachAntiCheat();
+
+      state.activeSession.timerInterval = setInterval(() => {
+        if (!state.activeSession || state.activeSession.finished) return;
+        state.activeSession.remainingSeconds--;
+        const timerEl = document.getElementById('exam-timer');
+        if (timerEl) {
+          timerEl.textContent = formatTime(state.activeSession.remainingSeconds);
+          if (state.activeSession.remainingSeconds <= 60) {
+            timerEl.classList.add('text-red-400', 'animate-pulse');
+          }
+        }
+        if (state.activeSession.remainingSeconds <= 0) {
+          submitActiveTest('timeout');
+        }
+      }, 1000);
+
+      render();
+    }
+
+    async function submitActiveTest(reason = 'normal') {
+      const session = state.activeSession;
+      if (!session || session.finished) return;
+
+      session.finished = true;
+      clearInterval(session.timerInterval);
+      detachAntiCheat();
+
+      const overlay = document.getElementById('cheat-overlay');
+      overlay.classList.add('hidden');
+      overlay.classList.remove('flex');
+      closeModal();
+
+      let score = 0;
+      const total = session.shuffledQuestions.length;
+      session.shuffledQuestions.forEach(q => {
+        const chosenIdx = session.answers[q.id];
+        if (chosenIdx !== undefined && q.options[chosenIdx] && q.options[chosenIdx].isCorrect) {
+          score++;
+        }
+      });
+
+      const percentage = total > 0 ? Math.round((score / total) * 100) : 0;
+      const timeSpentSec = Math.round((Date.now() - session.startTime) / 1000);
+      const vCount = session.violations.length;
+      const autoClosed = reason === 'cheating' || vCount >= (session.test.maxWarnings || 2);
+
+      const resultId = generateId('res');
+      const resultData = {
+        id: resultId,
+        studentId: state.currentStudent.id,
+        studentName: state.currentStudent.fullName,
+        studentGroup: state.currentStudent.group || '',
+        studentLogin: state.currentStudent.login,
+        testId: session.test.id,
+        testTitle: session.test.title,
+        score,
+        total,
+        percentage,
+        timeSpentSec,
+        violationsCount: vCount,
+        violationsLog: session.violations,
+        autoClosed,
+        submittedAt: Date.now()
+      };
+
+      session.resultData = resultData;
+      try {
+        await setDoc(doc(db, 'results', resultId), resultData);
+      } catch (err) {
+        console.error('Natijani saqlashda xatolik:', err);
+        showToast('Natijani bazaga yozishda xatolik yuz berdi!', 'error');
+      }
+      render();
+    }
+
+    // ==========================================
+    // 7. INTERFEYS (RENDER)
+    // ==========================================
+    function renderDbBadge() {
+      if (state.dbStatus === 'connected') {
+        return `<span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 text-[11px] font-bold"><span class="w-2 h-2 rounded-full bg-emerald-400"></span>Baza ulandi</span>`;
+      }
+      if (state.dbStatus === 'error') {
+        return `<span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-red-500/15 border border-red-500/30 text-red-400 text-[11px] font-bold"><span class="w-2 h-2 rounded-full bg-red-400"></span>Baza xatosi</span>`;
+      }
+      return `<span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-500/15 border border-amber-500/30 text-amber-300 text-[11px] font-bold"><span class="w-2 h-2 rounded-full bg-amber-400 animate-ping"></span>Ulanmoqda...</span>`;
+    }
+
+    function render() {
+      const root = document.getElementById('app');
+      if (!state.role) {
+        root.innerHTML = renderLoginView();
+      } else if (state.role === 'teacher') {
+        root.innerHTML = renderTeacherLayout();
+      } else if (state.role === 'student') {
+        if (state.activeSession) {
+          root.innerHTML = state.activeSession.finished ? renderTestCompletedView() : renderActiveTestView();
+        } else {
+          root.innerHTML = renderStudentDashboard();
+        }
+      }
+      bindEvents();
+    }
+
+    // --- KIRISH OYNASI ---
+    function renderLoginView() {
+      const isStudent = state.loginTab === 'student';
+      return `
+        <div class="min-h-screen flex flex-col items-center justify-center p-4 bg-gradient-to-b from-slate-950 via-slate-900 to-slate-950">
+          <div class="w-full max-w-md space-y-5">
+            <div class="flex items-center justify-between">
+              <div class="flex items-center gap-2.5">
+                <div class="w-10 h-10 rounded-xl bg-indigo-600 flex items-center justify-center shadow-lg shadow-indigo-600/30">
+                  <svg class="w-6 h-6 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
+                  </svg>
+                </div>
+                <div>
+                  <h1 class="text-xl font-extrabold text-white tracking-tight">TestGuard</h1>
+                  <p class="text-xs text-slate-400">Anti-Cheat Test Platformasi</p>
+                </div>
+              </div>
+              ${renderDbBadge()}
+            </div>
+
+            ${state.dbStatus === 'error' ? `
+              <div class="p-3.5 rounded-xl bg-red-500/15 border border-red-500/40 text-red-200 text-xs leading-relaxed">
+                <strong>Diqqat:</strong> ${escapeHtml(state.dbErrorMsg)}
+              </div>
+            ` : ''}
+
+            <div class="bg-slate-900/90 border border-slate-800 rounded-2xl p-6 shadow-2xl">
+              <div class="grid grid-cols-2 gap-1.5 p-1 bg-slate-950 rounded-xl mb-6 border border-slate-800">
+                <button data-action="switch-login-tab" data-tab="student" class="py-2.5 rounded-lg text-sm font-semibold transition ${isStudent ? 'bg-indigo-600 text-white shadow' : 'text-slate-400 hover:text-slate-200'}">
+                  O‘quvchi
+                </button>
+                <button data-action="switch-login-tab" data-tab="teacher" class="py-2.5 rounded-lg text-sm font-semibold transition ${!isStudent ? 'bg-indigo-600 text-white shadow' : 'text-slate-400 hover:text-slate-200'}">
+                  O‘qituvchi (Admin)
+                </button>
+              </div>
+
+              <form id="login-form" class="space-y-4">
+                ${isStudent ? `
+                  <div>
+                    <label class="block text-xs font-semibold text-slate-400 mb-1.5">Login</label>
+                    <input id="input-login" type="text" required placeholder="O‘qituvchi bergan login"
+                      class="w-full px-4 py-3 rounded-xl bg-slate-950 border border-slate-800 text-white placeholder-slate-600 focus:outline-none focus:border-indigo-500" />
+                  </div>
+                  <div>
+                    <label class="block text-xs font-semibold text-slate-400 mb-1.5">Parol</label>
+                    <input id="input-password" type="password" required placeholder="••••"
+                      class="w-full px-4 py-3 rounded-xl bg-slate-950 border border-slate-800 text-white placeholder-slate-600 focus:outline-none focus:border-indigo-500" />
+                  </div>
+                ` : `
+                  <div>
+                    <label class="block text-xs font-semibold text-slate-400 mb-1.5">Admin paroli</label>
+                    <input id="input-teacher-pass" type="password" required placeholder="admin123"
+                      class="w-full px-4 py-3 rounded-xl bg-slate-950 border border-slate-800 text-white placeholder-slate-600 focus:outline-none focus:border-indigo-500" />
+                    <p class="text-[11px] text-slate-500 mt-1.5">Standart parol: <code class="text-indigo-400">admin123</code></p>
+                  </div>
+                `}
+
+                <button type="submit" class="w-full py-3.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 active:scale-[0.98] text-white font-bold shadow-lg shadow-indigo-600/25 transition">
+                  Kirish
+                </button>
+              </form>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    // --- O'QITUVCHI (ADMIN) PANELI ---
+    function renderTeacherLayout() {
+      let content = '';
+      if (state.teacherTab === 'tests') content = renderTeacherTestsTab();
+      else if (state.teacherTab === 'students') content = renderTeacherStudentsTab();
+      else content = renderTeacherResultsTab();
+
+      return `
+        <div class="min-h-screen flex flex-col pb-20">
+          <header class="sticky top-0 z-30 bg-slate-900/95 backdrop-blur-md border-b border-slate-800 px-4 py-3 flex items-center justify-between">
+            <div>
+              <h1 class="text-sm font-bold text-white">TestGuard — Admin</h1>
+              <div class="mt-0.5">${renderDbBadge()}</div>
+            </div>
+            <button data-action="logout" class="px-3.5 py-1.5 rounded-lg bg-slate-800 hover:bg-red-500/20 hover:text-red-400 text-xs font-semibold text-slate-300 transition">
+              Chiqish
+            </button>
+          </header>
+
+          <main class="flex-1 w-full max-w-3xl mx-auto p-4">
+            ${state.dbStatus === 'error' ? `
+              <div class="mb-4 p-3.5 rounded-xl bg-red-500/15 border border-red-500/40 text-red-200 text-xs">
+                ${escapeHtml(state.dbErrorMsg)}
+              </div>
+            ` : ''}
+            ${content}
+          </main>
+
+          <nav class="fixed bottom-0 inset-x-0 z-30 bg-slate-900/95 backdrop-blur-md border-t border-slate-800 px-2 py-1.5">
+            <div class="max-w-3xl mx-auto grid grid-cols-3 gap-1">
+              ${renderNavBtn('tests', 'Testlar', '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/>')}
+              ${renderNavBtn('students', 'O‘quvchilar', '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197M13 7a4 4 0 11-8 0 4 4 0 018 0z"/>')}
+              ${renderNavBtn('results', 'Natijalar', '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/>')}
+            </div>
+          </nav>
+        </div>
+      `;
+    }
+
+    function renderNavBtn(tab, label, svgPath) {
+      const active = state.teacherTab === tab;
+      return `
+        <button data-action="switch-teacher-tab" data-tab="${tab}" class="flex flex-col items-center justify-center py-1.5 rounded-xl transition ${active ? 'text-indigo-400 bg-indigo-500/10' : 'text-slate-400 hover:text-slate-200'}">
+          <svg class="w-5 h-5 mb-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">${svgPath}</svg>
+          <span class="text-[11px] font-semibold">${label}</span>
+        </button>
+      `;
+    }
+
+    // --- ADMIN: TESTLAR ---
+    function renderTeacherTestsTab() {
+      return `
+        <div class="space-y-4">
+          <div class="flex items-center justify-between">
+            <h2 class="text-lg font-bold text-white">Testlar (${state.tests.length})</h2>
+            <button data-action="open-create-test" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-bold shadow-lg shadow-indigo-600/25">
+              + Yangi test
+            </button>
+          </div>
+
+          ${state.tests.length === 0 ? `
+            <div class="text-center py-14 bg-slate-900/50 border border-slate-800 rounded-2xl text-slate-400 text-sm">
+              Hozircha testlar yo‘q. "+ Yangi test" tugmasini bosib 100+ savolli test yarating.
+            </div>
+          ` : `
+            <div class="space-y-3">
+              ${state.tests.map(test => `
+                <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
+                  <div class="flex items-start justify-between gap-3">
+                    <div>
+                      <h3 class="font-bold text-white text-base">${escapeHtml(test.title)}</h3>
+                      <div class="flex flex-wrap items-center gap-2 mt-1.5 text-xs text-slate-400">
+                        <span class="px-2 py-0.5 rounded-md bg-slate-800 text-slate-200 font-medium">${(test.questions || []).length} savol</span>
+                        <span class="px-2 py-0.5 rounded-md bg-slate-800 text-slate-200 font-medium">⏱ ${test.timeLimit} daq</span>
+                        <span class="px-2 py-0.5 rounded-md bg-slate-800 text-amber-300 font-medium">🛡 Maks. ${test.maxWarnings} ogohlantirish</span>
+                      </div>
+                    </div>
+                    <button data-action="toggle-test-active" data-id="${test.id}" class="px-3 py-1 rounded-full text-xs font-bold border transition ${test.active ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30' : 'bg-slate-800 text-slate-400 border-slate-700'}">
+                      ${test.active ? 'Faol' : 'Nofaol'}
+                    </button>
+                  </div>
+                  <div class="flex justify-end pt-2 border-t border-slate-800/80">
+                    <button data-action="delete-test" data-id="${test.id}" class="px-3.5 py-1.5 rounded-xl bg-red-500/10 hover:bg-red-500/20 text-red-400 text-xs font-semibold transition">
+                      🗑 O‘chirish
+                    </button>
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+          `}
+        </div>
+      `;
+    }
+
+    // --- ADMIN: O'QUVCHILAR ---
+    function renderTeacherStudentsTab() {
+      const q = state.studentSearch.toLowerCase();
+      const filtered = state.students.filter(s =>
+        (s.fullName || '').toLowerCase().includes(q) ||
+        (s.login || '').toLowerCase().includes(q) ||
+        (s.group || '').toLowerCase().includes(q)
+      );
+
+      return `
+        <div class="space-y-4">
+          <div class="flex items-center justify-between">
+            <h2 class="text-lg font-bold text-white">O‘quvchilar (${state.students.length})</h2>
+            <button data-action="open-add-student" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-bold shadow-lg shadow-indigo-600/25">
+              + Qo‘shish
+            </button>
+          </div>
+
+          <input id="student-search-input" type="text" value="${escapeHtml(state.studentSearch)}" placeholder="Ism, guruh yoki login bo‘yicha qidirish..."
+            class="w-full px-4 py-2.5 rounded-xl bg-slate-900 border border-slate-800 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500" />
+
+          ${filtered.length === 0 ? `
+            <div class="text-center py-14 bg-slate-900/50 border border-slate-800 rounded-2xl text-slate-400 text-sm">
+              O‘quvchilar topilmadi.
+            </div>
+          ` : `
+            <div class="space-y-2.5">
+              ${filtered.map(s => `
+                <div class="bg-slate-900 border border-slate-800 rounded-2xl p-3.5 flex items-center justify-between gap-3">
+                  <div class="min-w-0">
+                    <p class="font-bold text-white text-sm truncate">${escapeHtml(s.fullName)}</p>
+                    <div class="flex flex-wrap items-center gap-2 mt-1 text-xs">
+                      <span class="text-indigo-400 font-mono bg-indigo-500/10 px-2 py-0.5 rounded">${escapeHtml(s.login)}</span>
+                      <span class="text-slate-300 font-mono bg-slate-800 px-2 py-0.5 rounded">${escapeHtml(s.password)}</span>
+                      ${s.group ? `<span class="text-slate-400">${escapeHtml(s.group)}</span>` : ''}
+                    </div>
+                  </div>
+                  <div class="flex items-center gap-1.5 shrink-0">
+                    <button data-action="copy-student" data-id="${s.id}" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-200 font-medium">Nusxa</button>
+                    <button data-action="delete-student" data-id="${s.id}" class="p-1.5 rounded-lg bg-red-500/10 hover:bg-red-500/20 text-red-400 text-xs">🗑</button>
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+          `}
+        </div>
+      `;
+    }
+
+    // --- ADMIN: NATIJALAR ---
+    function renderTeacherResultsTab() {
+      const q = state.resultSearch.toLowerCase();
+      const filtered = state.results.filter(r => {
+        const matchTest = state.resultTestFilter === 'all' || r.testId === state.resultTestFilter;
+        const matchText = (r.studentName || '').toLowerCase().includes(q) || (r.studentGroup || '').toLowerCase().includes(q);
+        return matchTest && matchText;
+      });
+
+      return `
+        <div class="space-y-4">
+          <div class="flex items-center justify-between">
+            <h2 class="text-lg font-bold text-white">Natijalar (${filtered.length})</h2>
+            <button data-action="export-csv" class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold">
+              ⬇ CSV yuklab olish
+            </button>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <select id="result-test-filter" class="px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-800 text-sm text-white focus:outline-none focus:border-indigo-500">
+              <option value="all">Barcha testlar</option>
+              ${state.tests.map(t => `<option value="${t.id}" ${state.resultTestFilter === t.id ? 'selected' : ''}>${escapeHtml(t.title)}</option>`).join('')}
+            </select>
+            <input id="result-search-input" type="text" value="${escapeHtml(state.resultSearch)}" placeholder="O‘quvchi yoki guruh..."
+              class="px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-800 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500" />
+          </div>
+
+          ${filtered.length === 0 ? `
+            <div class="text-center py-14 bg-slate-900/50 border border-slate-800 rounded-2xl text-slate-400 text-sm">
+              Hozircha natijalar yo‘q.
+            </div>
+          ` : `
+            <div class="space-y-2.5">
+              ${filtered.map(r => `
+                <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-2.5">
+                  <div class="flex items-start justify-between gap-2">
+                    <div>
+                      <p class="font-bold text-white text-sm">
+                        ${escapeHtml(r.studentName)}
+                        ${r.studentGroup ? `<span class="text-slate-400 font-normal text-xs">• ${escapeHtml(r.studentGroup)}</span>` : ''}
+                      </p>
+                      <p class="text-xs text-indigo-400 mt-0.5">${escapeHtml(r.testTitle)}</p>
+                    </div>
+                    <div class="text-right">
+                      <p class="text-base font-extrabold text-white">${r.score} / ${r.total} <span class="text-xs text-slate-400">(${r.percentage}%)</span></p>
+                    </div>
+                  </div>
+                  <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-800/70">
+                    <div class="flex flex-wrap items-center gap-1.5">
+                      ${r.violationsCount > 0 ? `
+                        <span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-red-500/20 text-red-400 border border-red-500/30">
+                          ⚠️ Qoidabuzarlik: ${r.violationsCount}
+                        </span>
+                      ` : `
+                        <span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
+                          ✓ Toza
+                        </span>
+                      `}
+                      ${r.autoClosed ? `
+                        <span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-red-600 text-white">
+                          Avto-yopildi
+                        </span>
+                      ` : ''}
+                    </div>
+                    <span class="text-[11px] text-slate-400">⏱ ${formatTime(r.timeSpentSec)} • ${formatDateTime(r.submittedAt)}</span>
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+          `}
+        </div>
+      `;
+    }
+
+    // --- O'QUVCHI BOSH SAHIFASI ---
+    function renderStudentDashboard() {
+      const activeTests = state.tests.filter(t => t.active);
+      return `
+        <div class="min-h-screen flex flex-col">
+          <header class="sticky top-0 z-30 bg-slate-900/95 backdrop-blur-md border-b border-slate-800 px-4 py-3 flex items-center justify-between">
+            <div>
+              <h1 class="text-sm font-bold text-white">${escapeHtml(state.currentStudent.fullName)}</h1>
+              <p class="text-[11px] text-slate-400">@${escapeHtml(state.currentStudent.login)} ${state.currentStudent.group ? '• ' + escapeHtml(state.currentStudent.group) : ''}</p>
+            </div>
+            <button data-action="logout" class="px-3.5 py-1.5 rounded-lg bg-slate-800 hover:bg-red-500/20 hover:text-red-400 text-xs font-semibold text-slate-300">
+              Chiqish
+            </button>
+          </header>
+
+          <main class="flex-1 w-full max-w-2xl mx-auto p-4 space-y-4">
+            <h2 class="text-lg font-bold text-white">Faol testlar</h2>
+            ${activeTests.length === 0 ? `
+              <div class="text-center py-14 bg-slate-900/50 border border-slate-800 rounded-2xl text-slate-400 text-sm">
+                Hozircha faol testlar mavjud emas.
+              </div>
+            ` : `
+              <div class="space-y-3">
+                ${activeTests.map(test => {
+                  const existing = state.results.find(r => r.studentId === state.currentStudent.id && r.testId === test.id);
+                  return `
+                    <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex items-center justify-between gap-3">
+                      <div>
+                        <h3 class="font-bold text-white text-base">${escapeHtml(test.title)}</h3>
+                        <p class="text-xs text-slate-400 mt-1">
+                          ${(test.questions || []).length} savol • ⏱ ${test.timeLimit} daqiqa
+                        </p>
+                      </div>
+                      ${existing ? `
+                        <span class="px-3 py-1.5 rounded-full bg-emerald-500/15 text-emerald-400 text-xs font-bold border border-emerald-500/30 shrink-0">
+                          Topshirilgan: ${existing.score}/${existing.total}
+                        </span>
+                      ` : `
+                        <button data-action="open-test-rules" data-id="${test.id}" class="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-bold shadow-lg shadow-indigo-600/25 shrink-0">
+                          Boshlash
+                        </button>
+                      `}
+                    </div>
+                  `;
+                }).join('')}
+              </div>
+            `}
+          </main>
+        </div>
+      `;
+    }
+
+    // --- FAOL TEST JARAYONI ---
+    function renderActiveTestView() {
+      const s = state.activeSession;
+      const q = s.shuffledQuestions[s.currentIndex];
+      const total = s.shuffledQuestions.length;
+      const answeredCount = Object.keys(s.answers).length;
+      const progressPct = Math.round(((s.currentIndex + 1) / total) * 100);
+      const selectedOpt = s.answers[q.id];
+
+      return `
+        <div class="min-h-screen flex flex-col no-select bg-slate-950">
+          <header class="sticky top-0 z-30 bg-slate-900/95 backdrop-blur-md border-b border-slate-800 px-4 py-3">
+            <div class="max-w-2xl mx-auto flex items-center justify-between gap-2">
+              <div class="min-w-0">
+                <p class="text-xs text-slate-400 truncate">${escapeHtml(s.test.title)}</p>
+                <p class="text-sm font-bold text-white">${s.currentIndex + 1} / ${total}</p>
+              </div>
+              <div class="flex items-center gap-2">
+                <div id="exam-timer" class="px-3 py-1.5 rounded-xl bg-slate-950 border border-slate-800 font-mono font-bold text-sm text-indigo-400">
+                  ${formatTime(s.remainingSeconds)}
+                </div>
+                <button data-action="toggle-drawer" class="p-2 rounded-xl bg-slate-800 text-slate-200 hover:bg-slate-700">
+                  <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16"/></svg>
+                </button>
+              </div>
+            </div>
+            <div class="max-w-2xl mx-auto mt-2.5 h-1.5 bg-slate-800 rounded-full overflow-hidden">
+              <div class="h-full bg-indigo-500 transition-all duration-300" style="width: ${progressPct}%"></div>
+            </div>
+          </header>
+
+          <main class="flex-1 w-full max-w-2xl mx-auto p-4 flex flex-col justify-between gap-6">
+            <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-xl">
+              <p class="text-base sm:text-lg font-bold text-white leading-relaxed mb-5">
+                <span class="text-indigo-400 mr-1.5">${s.currentIndex + 1}.</span>${escapeHtml(q.text)}
+              </p>
+
+              <div class="space-y-2.5">
+                ${q.options.map((opt, idx) => {
+                  const isSelected = selectedOpt === idx;
+                  return `
+                    <button data-action="select-option" data-qid="${q.id}" data-idx="${idx}"
+                      class="w-full text-left p-4 rounded-xl border transition flex items-center gap-3 active:scale-[0.99] ${isSelected ? 'bg-indigo-600/20 border-indigo-500 text-white' : 'bg-slate-950/70 border-slate-800 text-slate-300 hover:border-slate-700'}">
+                      <span class="w-7 h-7 rounded-lg flex items-center justify-center text-xs font-bold shrink-0 ${isSelected ? 'bg-indigo-600 text-white' : 'bg-slate-800 text-slate-400'}">
+                        ${String.fromCharCode(65 + idx)}
+                      </span>
+                      <span class="text-sm sm:text-base font-medium">${escapeHtml(opt.text)}</span>
+                    </button>
+                  `;
+                }).join('')}
+              </div>
+            </div>
+
+            <div class="space-y-3 pb-4">
+              <div class="grid grid-cols-2 gap-3">
+                <button data-action="prev-question" ${s.currentIndex === 0 ? 'disabled' : ''} class="py-3.5 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-white font-bold text-sm transition">
+                  ← Oldingi
+                </button>
+                ${s.currentIndex < total - 1 ? `
+                  <button data-action="next-question" class="py-3.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-sm transition">
+                    Keyingi →
+                  </button>
+                ` : `
+                  <button data-action="confirm-finish" class="py-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm transition">
+                    ✓ Yakunlash
+                  </button>
+                `}
+              </div>
+              <button data-action="confirm-finish" class="w-full py-2.5 rounded-xl bg-slate-900 border border-slate-800 text-slate-400 hover:text-white text-xs font-semibold">
+                Testni yakunlash (${answeredCount}/${total})
+              </button>
+            </div>
+          </main>
+
+          ${state.drawerOpen ? `
+            <div data-action="toggle-drawer" class="fixed inset-0 bg-slate-950/80 z-40 flex items-end sm:items-center justify-center p-4">
+              <div onclick="event.stopPropagation()" class="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-md max-h-[75vh] overflow-y-auto p-5">
+                <div class="flex items-center justify-between mb-4">
+                  <h3 class="font-bold text-white text-sm">Savollar (${answeredCount}/${total})</h3>
+                  <button data-action="toggle-drawer" class="text-slate-400 hover:text-white text-sm font-bold">✕</button>
+                </div>
+                <div class="grid grid-cols-5 gap-2">
+                  ${s.shuffledQuestions.map((item, i) => {
+                    const isAns = s.answers[item.id] !== undefined;
+                    const isCur = i === s.currentIndex;
+                    return `
+                      <button data-action="jump-question" data-idx="${i}"
+                        class="py-2.5 rounded-xl text-xs font-bold border transition ${isCur ? 'border-indigo-400 ring-2 ring-indigo-500/40' : 'border-transparent'} ${isAns ? 'bg-emerald-600 text-white' : 'bg-slate-800 text-slate-300'}">
+                        ${i + 1}
+                      </button>
+                    `;
+                  }).join('')}
+                </div>
+              </div>
+            </div>
+          ` : ''}
+        </div>
+      `;
+    }
+
+    // --- TEST YAKUNLANDI ---
+    function renderTestCompletedView() {
+      const r = state.activeSession.resultData;
+      return `
+        <div class="min-h-screen flex items-center justify-center p-4 bg-slate-950">
+          <div class="w-full max-w-md bg-slate-900 border border-slate-800 rounded-3xl p-6 text-center shadow-2xl">
+            <div class="w-16 h-16 mx-auto rounded-full flex items-center justify-center mb-4 ${r.autoClosed ? 'bg-red-500/20 text-red-400' : 'bg-emerald-500/20 text-emerald-400'}">
+              <span class="text-3xl">${r.autoClosed ? '🚫' : '🎉'}</span>
+            </div>
+            <h2 class="text-2xl font-extrabold text-white mb-1">${r.autoClosed ? 'Test avto-yopildi!' : 'Test yakunlandi!'}</h2>
+            <p class="text-sm text-slate-400 mb-6">${escapeHtml(r.testTitle)}</p>
+
+            <div class="grid grid-cols-3 gap-2.5 mb-6">
+              <div class="bg-slate-950 border border-slate-800 rounded-2xl p-3">
+                <p class="text-[11px] text-slate-400 mb-1">Natija</p>
+                <p class="text-lg font-extrabold text-indigo-400">${r.score}/${r.total}</p>
+                <p class="text-[11px] text-slate-500">${r.percentage}%</p>
+              </div>
+              <div class="bg-slate-950 border border-slate-800 rounded-2xl p-3">
+                <p class="text-[11px] text-slate-400 mb-1">Vaqt</p>
+                <p class="text-lg font-extrabold text-white">${formatTime(r.timeSpentSec)}</p>
+              </div>
+              <div class="bg-slate-950 border border-slate-800 rounded-2xl p-3">
+                <p class="text-[11px] text-slate-400 mb-1">Qoidabuzarlik</p>
+                <p class="text-lg font-extrabold ${r.violationsCount > 0 ? 'text-red-400' : 'text-emerald-400'}">${r.violationsCount}</p>
+              </div>
+            </div>
+
+            <button data-action="exit-test" class="w-full py-3.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-sm">
+              Bosh sahifaga qaytish
+            </button>
+          </div>
+        </div>
+      `;
+    }
+
+    // ==========================================
+    // 8. MODALLAR (TEST YARATISH, O'QUVCHI QO'SHISH, QOIDALAR)
+    // ==========================================
+    function showCreateTestModal() {
+      const sampleText = `She ___ to school every day.\n*goes\ngo\ngoing\ngone\n\nWhat is the past tense of "buy"?\n*bought\nbuyed\nbuys\nbuying`;
+      openModal(`
+        <div class="p-5 space-y-4">
+          <div class="flex items-center justify-between">
+            <h3 class="text-lg font-bold text-white">Yangi test yaratish</h3>
+            <button id="btn-sample-q" type="button" class="text-xs font-bold text-indigo-400 hover:text-indigo-300">Namuna yuklash</button>
+          </div>
+          <form id="create-test-form" class="space-y-3.5">
+            <div>
+              <label class="block text-xs font-semibold text-slate-400 mb-1">Test nomi</label>
+              <input id="t-title" type="text" required placeholder="Masalan: Unit 5 Grammar Test"
+                class="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-white text-sm focus:outline-none focus:border-indigo-500" />
+            </div>
+            <div class="grid grid-cols-2 gap-3">
+              <div>
+                <label class="block text-xs font-semibold text-slate-400 mb-1">Vaqt (daqiqa)</label>
+                <input id="t-time" type="number" min="1" max="300" required value="20"
+                  class="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-white text-sm" />
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-slate-400 mb-1">Maks. ogohlantirish</label>
+                <input id="t-warn" type="number" min="1" max="10" required value="2"
+                  class="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-white text-sm" />
+              </div>
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-400 mb-1">Savollar (.txt fayl yuklang yoki matn kiriting)</label>
+              <p class="text-[11px] text-slate-500 mb-2">Har bir savolni bo‘sh qator bilan ajrating. To‘g‘ri javob oldiga <code class="text-emerald-400 font-bold">*</code> yoki <code class="text-emerald-400 font-bold">+</code> qo‘ying.</p>
+              <input id="t-file" type="file" accept=".txt" class="block w-full text-xs text-slate-400 mb-2 file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-slate-800 file:text-indigo-300" />
+              <textarea id="t-questions" rows="7" required placeholder="Savol matni?\n*To‘g‘ri javob\nNoto‘g‘ri 1\nNoto‘g‘ri 2"
+                class="w-full p-3 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white font-mono focus:outline-none focus:border-indigo-500"></textarea>
+            </div>
+            <div class="flex justify-end gap-2 pt-1">
+              <button type="button" onclick="document.getElementById('modal-backdrop').click()" class="px-4 py-2.5 rounded-xl bg-slate-800 text-slate-300 text-sm font-semibold">Bekor qilish</button>
+              <button type="submit" class="px-5 py-2.5 rounded-xl bg-indigo-600 text-white text-sm font-bold">Saqlash</button>
+            </div>
+          </form>
+        </div>
+      `);
+
+      document.getElementById('btn-sample-q').addEventListener('click', () => {
+        document.getElementById('t-questions').value = sampleText;
+      });
+
+      document.getElementById('t-file').addEventListener('change', (e) => {
+        const file = e.target.files[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = (ev) => {
+          document.getElementById('t-questions').value = ev.target.result;
+        };
+        reader.readAsText(file);
+      });
+
+      document.getElementById('create-test-form').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const title = document.getElementById('t-title').value.trim();
+        const timeLimit = parseInt(document.getElementById('t-time').value, 10) || 20;
+        const maxWarnings = parseInt(document.getElementById('t-warn').value, 10) || 2;
+        const questions = parseBulkQuestions(document.getElementById('t-questions').value);
+
+        if (questions.length === 0) {
+          showToast('Savollar topilmadi! Formatni tekshiring.', 'error');
+          return;
+        }
+
+        const id = generateId('test');
+        try {
+          await setDoc(doc(db, 'tests', id), {
+            id, title, timeLimit, maxWarnings, active: true, questions, createdAt: Date.now()
+          });
+          closeModal();
+          showToast(`Test yaratildi (${questions.length} savol)!`);
+        } catch (err) {
+          showToast('Bazaga saqlashda xatolik!', 'error');
+        }
+      });
+    }
+
+    function showAddStudentModal() {
+      openModal(`
+        <div class="p-5">
+          <h3 class="text-base font-bold text-white mb-4">Yangi o‘quvchi qo‘shish</h3>
+          <form id="add-student-form" class="space-y-3">
+            <input id="s-name" required placeholder="Ism va familiya" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white" />
+            <input id="s-group" placeholder="Guruh (masalan: Pre-Intermediate)" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white" />
+            <div class="grid grid-cols-2 gap-2">
+              <input id="s-login" required placeholder="Login" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white" />
+              <input id="s-pass" required placeholder="Parol" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white" />
+            </div>
+            <div class="flex justify-end gap-2 pt-2">
+              <button type="button" onclick="document.getElementById('modal-backdrop').click()" class="px-4 py-2.5 rounded-xl bg-slate-800 text-slate-300 text-sm font-semibold">Bekor qilish</button>
+              <button type="submit" class="px-5 py-2.5 rounded-xl bg-indigo-600 text-white text-sm font-bold">Saqlash</button>
+            </div>
+          </form>
+        </div>
+      `);
+
+      document.getElementById('add-student-form').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const id = generateId('stu');
+        try {
+          await setDoc(doc(db, 'students', id), {
+            id,
+            fullName: document.getElementById('s-name').value.trim(),
+            group: document.getElementById('s-group').value.trim(),
+            login: document.getElementById('s-login').value.trim(),
+            password: document.getElementById('s-pass').value.trim(),
+            createdAt: Date.now()
+          });
+          closeModal();
+          showToast('O‘quvchi qo‘shildi!');
+        } catch (err) {
+          showToast('Bazaga saqlashda xatolik!', 'error');
+        }
+      });
+    }
+
+    function showTestRulesModal(test) {
+      openModal(`
+        <div class="p-5 space-y-4">
+          <h3 class="text-lg font-extrabold text-white">${escapeHtml(test.title)}</h3>
+          <div class="bg-slate-950 border border-slate-800 rounded-2xl p-4 space-y-2.5 text-xs text-slate-300">
+            <p class="font-bold text-indigo-400 text-sm mb-1">Imtihon qoidalari</p>
+            <p>⏱ Vaqt chegarasi: <strong>${test.timeLimit} daqiqa</strong>. Vaqt tugashi bilan test avtomatik topshiriladi.</p>
+            <p>🛡 <strong>Cheating Blocker:</strong> Boshqa ilova yoki oynaga o‘tish taqiqlangan (Maks: ${test.maxWarnings} marta).</p>
+            <p>🚫 Matnni belgilash va nusxa olish o‘chirilgan.</p>
+            <p>🔀 Savollar va javob variantlari o‘rni siz uchun alohida aralashtiriladi.</p>
+          </div>
+          <div class="flex justify-end gap-2">
+            <button onclick="document.getElementById('modal-backdrop').click()" class="px-4 py-2.5 rounded-xl bg-slate-800 text-slate-300 text-sm font-semibold">Bekor qilish</button>
+            <button id="btn-confirm-start" class="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-bold">Testni boshlash</button>
+          </div>
+        </div>
+      `);
+
+      document.getElementById('btn-confirm-start').addEventListener('click', () => {
+        closeModal();
+        startTestSession(test);
+      });
+    }
+
+    function exportResultsCsv() {
+      const headers = ['Ism-familiya', 'Guruh', 'Login', 'Test', 'Ball', 'Jami', 'Foiz', 'Vaqt (s)', 'Qoidabuzarlik', 'Avto-yopildi', 'Sana'];
+      const rows = state.results.map(r => [
+        `"${(r.studentName || '').replace(/"/g, '""')}"`,
+        `"${(r.studentGroup || '').replace(/"/g, '""')}"`,
+        `"${r.studentLogin || ''}"`,
+        `"${(r.testTitle || '').replace(/"/g, '""')}"`,
+        r.score, r.total, `${r.percentage}%`, r.timeSpentSec, r.violationsCount, r.autoClosed ? 'Ha' : 'Yoq',
+        `"${formatDateTime(r.submittedAt)}"`
+      ]);
+      const csv = [headers.join(','), ...rows.map(r => r.join(','))].join('\n');
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `testguard_natijalar_${Date.now()}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+    }
+
+    // ==========================================
+    // 9. HODISALARNI ULASH (EVENT BINDING)
+    // ==========================================
+    function bindEvents() {
+      const loginForm = document.getElementById('login-form');
+      if (loginForm) {
+        loginForm.addEventListener('submit', (e) => {
+          e.preventDefault();
+          if (state.loginTab === 'teacher') {
+            const pass = document.getElementById('input-teacher-pass').value;
+            if (pass === state.teacherPassword) {
+              state.role = 'teacher';
+              render();
+            } else {
+              showToast('Admin paroli noto‘g‘ri!', 'error');
+            }
+          } else {
+            const login = document.getElementById('input-login').value.trim();
+            const pass = document.getElementById('input-password').value.trim();
+            const found = state.students.find(s => s.login === login && s.password === pass);
+            if (found) {
+              state.role = 'student';
+              state.currentStudent = found;
+              render();
+            } else {
+              showToast('Login yoki parol noto‘g‘ri!', 'error');
+            }
+          }
+        });
+      }
+
+      const stuSearch = document.getElementById('student-search-input');
+      if (stuSearch) {
+        stuSearch.addEventListener('input', (e) => {
+          state.studentSearch = e.target.value;
+          render();
+          const el = document.getElementById('student-search-input');
+          if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
+        });
+      }
+
+      const resSearch = document.getElementById('result-search-input');
+      if (resSearch) {
+        resSearch.addEventListener('input', (e) => {
+          state.resultSearch = e.target.value;
+          render();
+          const el = document.getElementById('result-search-input');
+          if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
+        });
+      }
+
+      const resFilter = document.getElementById('result-test-filter');
+      if (resFilter) {
+        resFilter.addEventListener('change', (e) => {
+          state.resultTestFilter = e.target.value;
+          render();
+        });
+      }
+
+      document.querySelectorAll('[data-action]').forEach(el => {
+        el.onclick = async () => {
+          const action = el.dataset.action;
+          if (action === 'switch-login-tab') {
+            state.loginTab = el.dataset.tab;
+            render();
+          } else if (action === 'logout') {
+            state.role = null;
+            state.currentStudent = null;
+            render();
+          } else if (action === 'switch-teacher-tab') {
+            state.teacherTab = el.dataset.tab;
+            render();
+          } else if (action === 'open-create-test') {
+            showCreateTestModal();
+          } else if (action === 'toggle-test-active') {
+            const test = state.tests.find(t => t.id === el.dataset.id);
+            if (test) await updateDoc(doc(db, 'tests', test.id), { active: !test.active });
+          } else if (action === 'delete-test') {
+            await deleteDoc(doc(db, 'tests', el.dataset.id));
+            showToast('Test o‘chirildi!');
+          } else if (action === 'open-add-student') {
+            showAddStudentModal();
+          } else if (action === 'copy-student') {
+            const s = state.students.find(x => x.id === el.dataset.id);
+            if (s) copyText(`${s.fullName}\nLogin: ${s.login}\nParol: ${s.password}`);
+          } else if (action === 'delete-student') {
+            await deleteDoc(doc(db, 'students', el.dataset.id));
+            showToast('O‘quvchi o‘chirildi!');
+          } else if (action === 'export-csv') {
+            exportResultsCsv();
+          } else if (action === 'open-test-rules') {
+            const test = state.tests.find(t => t.id === el.dataset.id);
+            if (test) showTestRulesModal(test);
+          } else if (action === 'select-option') {
+            if (state.activeSession && !state.activeSession.finished) {
+              state.activeSession.answers[el.dataset.qid] = parseInt(el.dataset.idx, 10);
+              render();
+            }
+          } else if (action === 'prev-question') {
+            if (state.activeSession && state.activeSession.currentIndex > 0) {
+              state.activeSession.currentIndex--;
+              render();
+            }
+          } else if (action === 'next-question') {
+            if (state.activeSession && state.activeSession.currentIndex < state.activeSession.shuffledQuestions.length - 1) {
+              state.activeSession.currentIndex++;
+              render();
+            }
+          } else if (action === 'toggle-drawer') {
+            state.drawerOpen = !state.drawerOpen;
+            render();
+          } else if (action === 'jump-question') {
+            state.activeSession.currentIndex = parseInt(el.dataset.idx, 10);
+            state.drawerOpen = false;
+            render();
+          } else if (action === 'confirm-finish') {
+            const s = state.activeSession;
+            const unanswered = s.shuffledQuestions.length - Object.keys(s.answers).length;
+            openModal(`
+              <div class="p-5 space-y-4">
+                <h3 class="text-lg font-bold text-white">Testni yakunlaysizmi?</h3>
+                <p class="text-sm text-slate-300">Belgilangan javoblar saqlanadi va natija o‘qituvchi paneliga yuboriladi.</p>
+                ${unanswered > 0 ? `<p class="text-xs font-bold text-amber-400">⚠️ ${unanswered} ta savol javobsiz qoldi.</p>` : ''}
+                <div class="flex justify-end gap-2 pt-2">
+                  <button onclick="document.getElementById('modal-backdrop').click()" class="px-4 py-2.5 rounded-xl bg-slate-800 text-slate-300 text-sm font-semibold">Bekor qilish</button>
+                  <button id="btn-final-submit" class="px-5 py-2.5 rounded-xl bg-emerald-600 text-white text-sm font-bold">Yakunlash</button>
+                </div>
+              </div>
+            `);
+            document.getElementById('btn-final-submit').addEventListener('click', () => submitActiveTest('normal'));
+          } else if (action === 'exit-test') {
+            state.activeSession = null;
+            render();
+          }
+        };
+      });
+    }
+
+    // Ilovani ishga tushirish
+    window.addEventListener('load', () => {
+      render();
+      subscribeFirestore();
+    });
+  </script>
+</body>
+</html>
